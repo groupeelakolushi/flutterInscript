@@ -1,0 +1,679 @@
+# Fabriqué par l'atelier du CNDCI : compile le projet sur les machines de GitHub.
+# Lancez-le depuis l'atelier (« Fabriquer ») ou depuis l'onglet Actions du dépôt.
+name: Fabrication (atelier CNDCI)
+on:
+  workflow_dispatch:
+    inputs:
+      cibles:
+        description: 'Ce qu''il faut fabriquer, séparé par des virgules : apk, aab, ios, win, setup, linux, mac, site'
+        required: true
+        default: 'apk'
+      version:
+        description: 'Numéro de version (facultatif) : crée une page de téléchargement permanente'
+        required: false
+        default: ''
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+env:
+  NOM: ${{ github.event.repository.name }}
+  VERSION: ${{ inputs.version }}
+  APP_NOM: 'Boutique CNDCI'
+  APP_EDITEUR: 'ben1@gmail.com'
+  APP_DESCRIPTION: 'Boutique en ligne CNDCI : catalogue, panier et commande pour les visiteurs, espace administrateur protégé par e-mail et mot de passe pour gérer les produits et les commandes. Application Flutter avec '
+  APP_ICONE: ''
+  ANDROID_PAQUET: 'org.cndci.groupeelakolushi.app'
+  ANDROID_PERMISSIONS: 'android.permission.INTERNET android.permission.ACCESS_NETWORK_STATE'
+  ANDROID_MIN_SDK: '21'
+  IOS_ID: 'org.cndci.groupeelakolushi.app'
+jobs:
+  apk:
+    name: 'Android (.apk, à installer)'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',apk,') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Clé de signature Android'
+        env:
+          CLE: ${{ vars.CNDCI_CLE_ANDROID }}
+        run: |
+          [ -n "$CLE" ] || { echo "::error::Mot de passe de signature absent : lancez la fabrication depuis l'atelier du CNDCI."; exit 1; }
+          git fetch -q origin "$GITHUB_REF_NAME" && git checkout FETCH_HEAD -- .cndci 2>/dev/null || true
+          if [ -f .cndci/cle-android.p12.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .cndci/cle-android.p12.enc -out "$RUNNER_TEMP/cle.p12" -pass env:CLE
+          else
+            DN=$(printf '%s' "${APP_EDITEUR:-$APP_NOM}" | tr -d ',=+<>#;"\\')
+            keytool -genkeypair -keystore "$RUNNER_TEMP/cle.p12" -storetype PKCS12 -storepass "$CLE" -keypass "$CLE" -alias cndci -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=$DN, O=Atelier CNDCI"
+            mkdir -p .cndci && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -in "$RUNNER_TEMP/cle.p12" -out .cndci/cle-android.p12.enc -pass env:CLE
+            git config user.name "atelier-cndci"; git config user.email "atelier-cndci@users.noreply.github.com"
+            git add .cndci/cle-android.p12.enc && git commit -qm "Clé de signature Android (chiffrée)" && { git push -q origin "HEAD:$GITHUB_REF_NAME" || { git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME"; }; }
+            echo "Clé de signature créée : elle servira à toutes les versions suivantes."
+          fi
+      - name: 'Fabriquer : Android (.apk, à installer)'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=android .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          echo 'aW1wb3J0IG9zLCByZSwgc3lzLCBnbG9iLCBzaHV0aWwKZnJvbSB4bWwuc2F4LnNheHV0aWxzIGltcG9ydCBlc2NhcGUKYXBwID0gc3lzLmFyZ3ZbMV07IGUgPSBvcy5lbnZpcm9uCmdrID0gbmV4dCgocCBmb3IgcCBpbiAoYXBwICsgIi9idWlsZC5ncmFkbGUua3RzIiwgYXBwICsgIi9idWlsZC5ncmFkbGUiKSBpZiBvcy5wYXRoLmV4aXN0cyhwKSksIE5vbmUpCmlmIGdrOgogICAga3RzID0gZ2suZW5kc3dpdGgoIi5rdHMiKTsgcyA9IG9wZW4oZ2ssIGVuY29kaW5nPSJ1dGYtOCIpLnJlYWQoKQogICAgcHEgPSBlLmdldCgiQU5EUk9JRF9QQVFVRVQiLCAiIikKICAgIGlmIHBxOgogICAgICAgIHZhbCA9IGYnYXBwbGljYXRpb25JZCA9ICJ7cHF9IicgaWYga3RzIGVsc2UgZidhcHBsaWNhdGlvbklkICJ7cHF9IicKICAgICAgICBzLCBuID0gcmUuc3VibihyJ2FwcGxpY2F0aW9uSWRccyo9P1xzKiJbXiJdKiInLCBsYW1iZGEgbTogdmFsLCBzKQogICAgICAgIGlmIG5vdCBuOiBzID0gcmUuc3ViKHInZGVmYXVsdENvbmZpZ1xzKlx7JywgbGFtYmRhIG06IG0uZ3JvdXAoMCkgKyAiXG4gICAgICAgICIgKyB2YWwsIHMsIGNvdW50PTEpCiAgICBtcyA9IGUuZ2V0KCJBTkRST0lEX01JTl9TREsiLCAiMCIpCiAgICBpZiBtcyBub3QgaW4gKCIiLCAiMCIpOgogICAgICAgIHMgPSByZS5zdWIocidtaW5TZGsoVmVyc2lvbik/XHMqPT9ccypbXlxuXSsnLCBsYW1iZGEgbTogKGYibWluU2RrID0ge21zfSIgaWYga3RzIGVsc2UgZiJtaW5TZGtWZXJzaW9uIHttc30iKSwgcywgY291bnQ9MSkKICAgIGlmIGUuZ2V0KCJOQVRJRiIpID09ICIxIjoKICAgICAgICB2YyA9IGUuZ2V0KCJHSVRIVUJfUlVOX05VTUJFUiIsICIxIik7IHZuID0gZS5nZXQoIlZOIiwgIjEuMC4wIikKICAgICAgICBzID0gcmUuc3ViKHIndmVyc2lvbkNvZGVccyo9P1xzKlxkKycsIGxhbWJkYSBtOiAoZiJ2ZXJzaW9uQ29kZSA9IHt2Y30iIGlmIGt0cyBlbHNlIGYidmVyc2lvbkNvZGUge3ZjfSIpLCBzLCBjb3VudD0xKQogICAgICAgIHMgPSByZS5zdWIocid2ZXJzaW9uTmFtZVxzKj0/XHMqIlteIl0qIicsIGxhbWJkYSBtOiAoZid2ZXJzaW9uTmFtZSA9ICJ7dm59IicgaWYga3RzIGVsc2UgZid2ZXJzaW9uTmFtZSAie3ZufSInKSwgcywgY291bnQ9MSkKICAgIG9wZW4oZ2ssICJ3IiwgZW5jb2Rpbmc9InV0Zi04Iikud3JpdGUocykKbWFuID0gYXBwICsgIi9zcmMvbWFpbi9BbmRyb2lkTWFuaWZlc3QueG1sIgptID0gb3BlbihtYW4sIGVuY29kaW5nPSJ1dGYtOCIpLnJlYWQoKQpmb3IgcCBpbiBlLmdldCgiQU5EUk9JRF9QRVJNSVNTSU9OUyIsICIiKS5zcGxpdCgpOgogICAgbm9tLCBfLCBteCA9IHAucGFydGl0aW9uKCI6IikKICAgIGlmIGYnIntub219IicgaW4gbTogY29udGludWUKICAgIGxpZ25lID0gZicgICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9Intub219IicgKyAoZicgYW5kcm9pZDptYXhTZGtWZXJzaW9uPSJ7bXh9IicgaWYgbXggZWxzZSAiIikgKyAiIC8+IgogICAgbSA9IHJlLnN1YihyJzxhcHBsaWNhdGlvbicsIGxhbWJkYSB4OiBsaWduZSArICJcbiAgICA8YXBwbGljYXRpb24iLCBtLCBjb3VudD0xKQpub21hcHAgPSBlLmdldCgiQVBQX05PTSIsICIiKQppZiBub21hcHA6CiAgICBsYWIgPSByZS5zZWFyY2gocic8YXBwbGljYXRpb25bXj5dKj9hbmRyb2lkOmxhYmVsPSIoW14iXSopIicsIG0sIHJlLlMpCiAgICBpZiBsYWIgYW5kIGxhYi5ncm91cCgxKS5zdGFydHN3aXRoKCJAc3RyaW5nLyIpOgogICAgICAgIGNsZSA9IGxhYi5ncm91cCgxKVs4Ol07IHN4ID0gYXBwICsgIi9zcmMvbWFpbi9yZXMvdmFsdWVzL3N0cmluZ3MueG1sIgogICAgICAgIGlmIG9zLnBhdGguZXhpc3RzKHN4KToKICAgICAgICAgICAgdCA9IG9wZW4oc3gsIGVuY29kaW5nPSJ1dGYtOCIpLnJlYWQoKQogICAgICAgICAgICB0ID0gcmUuc3ViKHInKDxzdHJpbmcgbmFtZT0iJyArIHJlLmVzY2FwZShjbGUpICsgciciW14+XSo+KVtePF0qKDwvc3RyaW5nPiknLCBsYW1iZGEgeDogeC5ncm91cCgxKSArIGVzY2FwZShub21hcHApLnJlcGxhY2UoIiciLCAiXFwnIikgKyB4Lmdyb3VwKDIpLCB0KQogICAgICAgICAgICBvcGVuKHN4LCAidyIsIGVuY29kaW5nPSJ1dGYtOCIpLndyaXRlKHQpCiAgICBlbGlmIGxhYjoKICAgICAgICBtID0gbVs6bGFiLnN0YXJ0KDEpXSArIGVzY2FwZShub21hcHAsIHsnIic6ICImcXVvdDsifSkgKyBtW2xhYi5lbmQoMSk6XQogICAgZWxzZToKICAgICAgICBtID0gcmUuc3ViKHInPGFwcGxpY2F0aW9uJywgbGFtYmRhIHg6ICc8YXBwbGljYXRpb24gYW5kcm9pZDpsYWJlbD0iJyArIGVzY2FwZShub21hcHAsIHsnIic6ICImcXVvdDsifSkgKyAnIicsIG0sIGNvdW50PTEpCm9wZW4obWFuLCAidyIsIGVuY29kaW5nPSJ1dGYtOCIpLndyaXRlKG0pCmljID0gZS5nZXQoIklDT05FUyIsICIiKQppZiBpYyBhbmQgb3MucGF0aC5pc2RpcihpYyk6CiAgICByZXMgPSBhcHAgKyAiL3NyYy9tYWluL3JlcyIKICAgIGZvciBmIGluIGdsb2IuZ2xvYihyZXMgKyAiL21pcG1hcC1hbnlkcGkqL2ljX2xhdW5jaGVyKi54bWwiKSArIGdsb2IuZ2xvYihyZXMgKyAiL21pcG1hcC0qL2ljX2xhdW5jaGVyKi53ZWJwIik6CiAgICAgICAgb3MucmVtb3ZlKGYpCiAgICBzaHV0aWwuY29weXRyZWUoaWMsIHJlcywgZGlyc19leGlzdF9vaz1UcnVlKQpwcmludCgiRmljaGUgQW5kcm9pZCBwb3PDqWUgOiBwYXF1ZXQiLCBlLmdldCgiQU5EUk9JRF9QQVFVRVQiKSwgIi0gYXV0b3Jpc2F0aW9ucyA6IiwgZS5nZXQoIkFORFJPSURfUEVSTUlTU0lPTlMiKSBvciAiYXVjdW5lIikK' | base64 -d > "$RUNNER_TEMP/android.py"
+          ICONES="$GITHUB_WORKSPACE/icone/android" python3 "$RUNNER_TEMP/android.py" android/app
+          flutter build apk --release --build-name="$VN" --build-number="$GITHUB_RUN_NUMBER" && cp build/app/outputs/flutter-apk/app-release.apk "$R/dist/$NOM.apk"
+          cd "$R"
+      - name: 'Signer'
+        env:
+          CLE: ${{ vars.CNDCI_CLE_ANDROID }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          A=$(ls dist/*.apk | head -1)
+          "$BT/zipalign" -f -p 4 "$A" "$RUNNER_TEMP/aligne.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/cle.p12" --ks-type PKCS12 --ks-pass env:CLE --ks-key-alias cndci --out "$A" "$RUNNER_TEMP/aligne.apk"
+          "$BT/apksigner" verify --print-certs "$A" | head -3
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBwb3VyIEFuZHJvaWQgKEFuZHJvaWQgNS4wIGV0IHBsdXMpCi0gQ29waWV6IGxlIGZpY2hpZXIgLmFwayBzdXIgbGUgdMOpbMOpcGhvbmUgKG91IHTDqWzDqWNoYXJnZXotbGUgZGVwdWlzIGxlIHTDqWzDqXBob25lKSwgcHVpcyBvdXZyZXotbGUuCi0gQW5kcm9pZCBkZW1hbmRlIGQnYXV0b3Jpc2VyIMKrIEluc3RhbGxlciBkZXMgYXBwbGljYXRpb25zIGluY29ubnVlcyDCuyBwb3VyIGwnYXBwbGljYXRpb24gcXVpIGwnb3V2cmUgKEZpY2hpZXJzLCBDaHJvbWXigKYpIDogYXV0b3Jpc2V6LCBwdWlzIMKrIEluc3RhbGxlciDCuy4KLSBTaSBQbGF5IFByb3RlY3QgYXZlcnRpdCA6IMKrIFBsdXMgZGUgZMOpdGFpbHMgwrsg4oC6IMKrIEluc3RhbGxlciBxdWFuZCBtw6ptZSDCuyAobCdhcHBsaWNhdGlvbiBuZSB2aWVudCBwYXMgZHUgUGxheSBTdG9yZSkuCi0gTWlzZSDDoCBqb3VyIDogaW5zdGFsbGV6IGxhIG5vdXZlbGxlIHZlcnNpb24gcGFyLWRlc3N1cywgbGVzIGRvbm7DqWVzIHJlc3RlbnQgKG3Dqm1lIHNpZ25hdHVyZSkuCgpGYWJyaXF1w6kgZGVwdWlzIGwnYXRlbGllciBkdSBDTkRDSS4K' | base64 -d > LISEZMOI.txt
+          cp dist/*.apk "sortie/$NOM-android.apk"
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## Android (.apk, à installer) : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            echo "Paquet : \`$ANDROID_PAQUET\` · version $VN (code $GITHUB_RUN_NUMBER) · autorisations : ${ANDROID_PERMISSIONS:-aucune} · signé avec la clé du projet."
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-android.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-apk'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  aab:
+    name: 'Android pour le Play Store (.aab)'
+    needs: [apk]
+    if: ${{ always() && !contains(needs.*.result, 'failure') && contains(format(',{0},', inputs.cibles), ',aab,') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Clé de signature Android'
+        env:
+          CLE: ${{ vars.CNDCI_CLE_ANDROID }}
+        run: |
+          [ -n "$CLE" ] || { echo "::error::Mot de passe de signature absent : lancez la fabrication depuis l'atelier du CNDCI."; exit 1; }
+          git fetch -q origin "$GITHUB_REF_NAME" && git checkout FETCH_HEAD -- .cndci 2>/dev/null || true
+          if [ -f .cndci/cle-android.p12.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .cndci/cle-android.p12.enc -out "$RUNNER_TEMP/cle.p12" -pass env:CLE
+          else
+            DN=$(printf '%s' "${APP_EDITEUR:-$APP_NOM}" | tr -d ',=+<>#;"\\')
+            keytool -genkeypair -keystore "$RUNNER_TEMP/cle.p12" -storetype PKCS12 -storepass "$CLE" -keypass "$CLE" -alias cndci -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=$DN, O=Atelier CNDCI"
+            mkdir -p .cndci && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -in "$RUNNER_TEMP/cle.p12" -out .cndci/cle-android.p12.enc -pass env:CLE
+            git config user.name "atelier-cndci"; git config user.email "atelier-cndci@users.noreply.github.com"
+            git add .cndci/cle-android.p12.enc && git commit -qm "Clé de signature Android (chiffrée)" && { git push -q origin "HEAD:$GITHUB_REF_NAME" || { git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME"; }; }
+            echo "Clé de signature créée : elle servira à toutes les versions suivantes."
+          fi
+      - name: 'Fabriquer : Android pour le Play Store (.aab)'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=android .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          echo 'aW1wb3J0IG9zLCByZSwgc3lzLCBnbG9iLCBzaHV0aWwKZnJvbSB4bWwuc2F4LnNheHV0aWxzIGltcG9ydCBlc2NhcGUKYXBwID0gc3lzLmFyZ3ZbMV07IGUgPSBvcy5lbnZpcm9uCmdrID0gbmV4dCgocCBmb3IgcCBpbiAoYXBwICsgIi9idWlsZC5ncmFkbGUua3RzIiwgYXBwICsgIi9idWlsZC5ncmFkbGUiKSBpZiBvcy5wYXRoLmV4aXN0cyhwKSksIE5vbmUpCmlmIGdrOgogICAga3RzID0gZ2suZW5kc3dpdGgoIi5rdHMiKTsgcyA9IG9wZW4oZ2ssIGVuY29kaW5nPSJ1dGYtOCIpLnJlYWQoKQogICAgcHEgPSBlLmdldCgiQU5EUk9JRF9QQVFVRVQiLCAiIikKICAgIGlmIHBxOgogICAgICAgIHZhbCA9IGYnYXBwbGljYXRpb25JZCA9ICJ7cHF9IicgaWYga3RzIGVsc2UgZidhcHBsaWNhdGlvbklkICJ7cHF9IicKICAgICAgICBzLCBuID0gcmUuc3VibihyJ2FwcGxpY2F0aW9uSWRccyo9P1xzKiJbXiJdKiInLCBsYW1iZGEgbTogdmFsLCBzKQogICAgICAgIGlmIG5vdCBuOiBzID0gcmUuc3ViKHInZGVmYXVsdENvbmZpZ1xzKlx7JywgbGFtYmRhIG06IG0uZ3JvdXAoMCkgKyAiXG4gICAgICAgICIgKyB2YWwsIHMsIGNvdW50PTEpCiAgICBtcyA9IGUuZ2V0KCJBTkRST0lEX01JTl9TREsiLCAiMCIpCiAgICBpZiBtcyBub3QgaW4gKCIiLCAiMCIpOgogICAgICAgIHMgPSByZS5zdWIocidtaW5TZGsoVmVyc2lvbik/XHMqPT9ccypbXlxuXSsnLCBsYW1iZGEgbTogKGYibWluU2RrID0ge21zfSIgaWYga3RzIGVsc2UgZiJtaW5TZGtWZXJzaW9uIHttc30iKSwgcywgY291bnQ9MSkKICAgIGlmIGUuZ2V0KCJOQVRJRiIpID09ICIxIjoKICAgICAgICB2YyA9IGUuZ2V0KCJHSVRIVUJfUlVOX05VTUJFUiIsICIxIik7IHZuID0gZS5nZXQoIlZOIiwgIjEuMC4wIikKICAgICAgICBzID0gcmUuc3ViKHIndmVyc2lvbkNvZGVccyo9P1xzKlxkKycsIGxhbWJkYSBtOiAoZiJ2ZXJzaW9uQ29kZSA9IHt2Y30iIGlmIGt0cyBlbHNlIGYidmVyc2lvbkNvZGUge3ZjfSIpLCBzLCBjb3VudD0xKQogICAgICAgIHMgPSByZS5zdWIocid2ZXJzaW9uTmFtZVxzKj0/XHMqIlteIl0qIicsIGxhbWJkYSBtOiAoZid2ZXJzaW9uTmFtZSA9ICJ7dm59IicgaWYga3RzIGVsc2UgZid2ZXJzaW9uTmFtZSAie3ZufSInKSwgcywgY291bnQ9MSkKICAgIG9wZW4oZ2ssICJ3IiwgZW5jb2Rpbmc9InV0Zi04Iikud3JpdGUocykKbWFuID0gYXBwICsgIi9zcmMvbWFpbi9BbmRyb2lkTWFuaWZlc3QueG1sIgptID0gb3BlbihtYW4sIGVuY29kaW5nPSJ1dGYtOCIpLnJlYWQoKQpmb3IgcCBpbiBlLmdldCgiQU5EUk9JRF9QRVJNSVNTSU9OUyIsICIiKS5zcGxpdCgpOgogICAgbm9tLCBfLCBteCA9IHAucGFydGl0aW9uKCI6IikKICAgIGlmIGYnIntub219IicgaW4gbTogY29udGludWUKICAgIGxpZ25lID0gZicgICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9Intub219IicgKyAoZicgYW5kcm9pZDptYXhTZGtWZXJzaW9uPSJ7bXh9IicgaWYgbXggZWxzZSAiIikgKyAiIC8+IgogICAgbSA9IHJlLnN1YihyJzxhcHBsaWNhdGlvbicsIGxhbWJkYSB4OiBsaWduZSArICJcbiAgICA8YXBwbGljYXRpb24iLCBtLCBjb3VudD0xKQpub21hcHAgPSBlLmdldCgiQVBQX05PTSIsICIiKQppZiBub21hcHA6CiAgICBsYWIgPSByZS5zZWFyY2gocic8YXBwbGljYXRpb25bXj5dKj9hbmRyb2lkOmxhYmVsPSIoW14iXSopIicsIG0sIHJlLlMpCiAgICBpZiBsYWIgYW5kIGxhYi5ncm91cCgxKS5zdGFydHN3aXRoKCJAc3RyaW5nLyIpOgogICAgICAgIGNsZSA9IGxhYi5ncm91cCgxKVs4Ol07IHN4ID0gYXBwICsgIi9zcmMvbWFpbi9yZXMvdmFsdWVzL3N0cmluZ3MueG1sIgogICAgICAgIGlmIG9zLnBhdGguZXhpc3RzKHN4KToKICAgICAgICAgICAgdCA9IG9wZW4oc3gsIGVuY29kaW5nPSJ1dGYtOCIpLnJlYWQoKQogICAgICAgICAgICB0ID0gcmUuc3ViKHInKDxzdHJpbmcgbmFtZT0iJyArIHJlLmVzY2FwZShjbGUpICsgciciW14+XSo+KVtePF0qKDwvc3RyaW5nPiknLCBsYW1iZGEgeDogeC5ncm91cCgxKSArIGVzY2FwZShub21hcHApLnJlcGxhY2UoIiciLCAiXFwnIikgKyB4Lmdyb3VwKDIpLCB0KQogICAgICAgICAgICBvcGVuKHN4LCAidyIsIGVuY29kaW5nPSJ1dGYtOCIpLndyaXRlKHQpCiAgICBlbGlmIGxhYjoKICAgICAgICBtID0gbVs6bGFiLnN0YXJ0KDEpXSArIGVzY2FwZShub21hcHAsIHsnIic6ICImcXVvdDsifSkgKyBtW2xhYi5lbmQoMSk6XQogICAgZWxzZToKICAgICAgICBtID0gcmUuc3ViKHInPGFwcGxpY2F0aW9uJywgbGFtYmRhIHg6ICc8YXBwbGljYXRpb24gYW5kcm9pZDpsYWJlbD0iJyArIGVzY2FwZShub21hcHAsIHsnIic6ICImcXVvdDsifSkgKyAnIicsIG0sIGNvdW50PTEpCm9wZW4obWFuLCAidyIsIGVuY29kaW5nPSJ1dGYtOCIpLndyaXRlKG0pCmljID0gZS5nZXQoIklDT05FUyIsICIiKQppZiBpYyBhbmQgb3MucGF0aC5pc2RpcihpYyk6CiAgICByZXMgPSBhcHAgKyAiL3NyYy9tYWluL3JlcyIKICAgIGZvciBmIGluIGdsb2IuZ2xvYihyZXMgKyAiL21pcG1hcC1hbnlkcGkqL2ljX2xhdW5jaGVyKi54bWwiKSArIGdsb2IuZ2xvYihyZXMgKyAiL21pcG1hcC0qL2ljX2xhdW5jaGVyKi53ZWJwIik6CiAgICAgICAgb3MucmVtb3ZlKGYpCiAgICBzaHV0aWwuY29weXRyZWUoaWMsIHJlcywgZGlyc19leGlzdF9vaz1UcnVlKQpwcmludCgiRmljaGUgQW5kcm9pZCBwb3PDqWUgOiBwYXF1ZXQiLCBlLmdldCgiQU5EUk9JRF9QQVFVRVQiKSwgIi0gYXV0b3Jpc2F0aW9ucyA6IiwgZS5nZXQoIkFORFJPSURfUEVSTUlTU0lPTlMiKSBvciAiYXVjdW5lIikK' | base64 -d > "$RUNNER_TEMP/android.py"
+          ICONES="$GITHUB_WORKSPACE/icone/android" python3 "$RUNNER_TEMP/android.py" android/app
+          flutter build appbundle --release --build-name="$VN" --build-number="$GITHUB_RUN_NUMBER" && cp build/app/outputs/bundle/release/app-release.aab "$R/dist/$NOM.aab"
+          cd "$R"
+      - name: 'Signer'
+        env:
+          CLE: ${{ vars.CNDCI_CLE_ANDROID }}
+        run: |
+          A=$(ls dist/*.aab | head -1)
+          zip -qd "$A" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.MF' 2>/dev/null || true
+          jarsigner -keystore "$RUNNER_TEMP/cle.p12" -storetype PKCS12 -storepass:env CLE -sigalg SHA256withRSA -digestalg SHA-256 "$A" cndci
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBwb3VyIGxlIEdvb2dsZSBQbGF5IFN0b3JlCi0gVW4gZmljaGllciAuYWFiIG5lIHMnaW5zdGFsbGUgcGFzIHN1ciB1biB0w6lsw6lwaG9uZSA6IGlsIHNlIGTDqXBvc2UgZGFucyBsYSBHb29nbGUgUGxheSBDb25zb2xlIChjb21wdGUgZMOpdmVsb3BwZXVyIEdvb2dsZSwgMjUgVVNEIHVuZSBzZXVsZSBmb2lzKS4KLSBOb20gZHUgcGFxdWV0IDogb3JnLmNuZGNpLmdyb3VwZWVsYWtvbHVzaGkuYXBwLiBJbCBuZSBwb3VycmEgcGx1cyBjaGFuZ2VyIHVuZSBmb2lzIGwnYXBwbGljYXRpb24gcHVibGnDqWUuCi0gSWwgZXN0IHNpZ27DqSBhdmVjIHZvdHJlIGNsw6kgKGxhIG3Dqm1lIHF1ZSBsJ0FQSykgOiBjaG9pc2lzc2V6IMKrIFNpZ25hdHVyZSBkJ2FwcGxpY2F0aW9uIHBhciBHb29nbGUgUGxheSDCuyBldCB1dGlsaXNlei1sYSBjb21tZSBjbMOpIGQnaW1wb3J0YXRpb24uIEwnYXRlbGllciBsYSBnYXJkZSBwb3VyIHZvdXMuCgpGYWJyaXF1w6kgZGVwdWlzIGwnYXRlbGllciBkdSBDTkRDSS4K' | base64 -d > LISEZMOI.txt
+          cp dist/*.aab "sortie/$NOM-play-store.aab"
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## Android pour le Play Store (.aab) : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            echo "Paquet : \`$ANDROID_PAQUET\` · version $VN (code $GITHUB_RUN_NUMBER) · autorisations : ${ANDROID_PERMISSIONS:-aucune} · signé avec la clé du projet."
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-play-store.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-aab'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  ios:
+    name: 'iPhone et iPad (.ipa, à signer)'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',ios,') }}
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Fabriquer : iPhone et iPad (.ipa, à signer)'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=ios .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          sed -i '' "/RunnerTests/!s/PRODUCT_BUNDLE_IDENTIFIER = [^;]*;/PRODUCT_BUNDLE_IDENTIFIER = $IOS_ID;/" ios/Runner.xcodeproj/project.pbxproj
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $APP_NOM" ios/Runner/Info.plist || true
+          flutter build ios --release --no-codesign --build-name="$VN" --build-number="$GITHUB_RUN_NUMBER"
+          cd "$R"
+          rm -rf "$RUNNER_TEMP/Payload" && mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$D"/build/ios/iphoneos/Runner.app "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/dist/$NOM.ipa" Payload)
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBwb3VyIGlQaG9uZSBldCBpUGFkCi0gTGUgZmljaGllciAuaXBhIG4nZXN0IFBBUyBzaWduw6kgOiBBcHBsZSBleGlnZSB1bmUgc2lnbmF0dXJlIHBvdXIgaW5zdGFsbGVyIHVuZSBhcHBsaWNhdGlvbi4KLSBTYW5zIGNvbXB0ZSBwYXlhbnQgOiBpbnN0YWxsZXotbGUgYXZlYyBBbHRTdG9yZSBvdSBTaWRlbG9hZGx5IGV0IHZvdHJlIGlkZW50aWZpYW50IEFwcGxlIGdyYXR1aXQgKMOgIHJlbm91dmVsZXIgdG91cyBsZXMgNyBqb3VycykuCi0gQXZlYyB1biBjb21wdGUgQXBwbGUgRGV2ZWxvcGVyICg5OSBVU0QgcGFyIGFuKSA6IHNpZ25lei1sZSAoWGNvZGUsIFRyYW5zcG9ydGVyKSBwb3VyIFRlc3RGbGlnaHQgb3UgbCdBcHAgU3RvcmUuCi0gSWRlbnRpZmlhbnQgZGUgbCdhcHBsaWNhdGlvbiA6IG9yZy5jbmRjaS5ncm91cGVlbGFrb2x1c2hpLmFwcC4KCkZhYnJpcXXDqSBkZXB1aXMgbCdhdGVsaWVyIGR1IENORENJLgo=' | base64 -d > LISEZMOI.txt
+          cp dist/*.ipa "sortie/$NOM-ios.ipa"
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## iPhone et iPad (.ipa, à signer) : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            true
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-ios.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-ios'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  win:
+    name: 'Windows (.exe)'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',win,') }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Fabriquer : Windows (.exe)'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=windows .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          [ ! -f "$R/icone/app.ico" ] || cp "$R/icone/app.ico" windows/runner/resources/app_icon.ico
+          flutter build windows --release
+          cp -r build/windows/x64/runner/Release/. "$R/dist/"
+          cd "$R"
+          [ -f rcedit.exe ] || curl -sSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          for x in dist/*.exe; do
+            ./rcedit.exe "$x" --set-file-version "$VN" --set-product-version "$VN" --set-version-string ProductName "$APP_NOM" --set-version-string FileDescription "${APP_DESCRIPTION:-$APP_NOM}" --set-version-string CompanyName "$APP_EDITEUR" --set-version-string LegalCopyright "$APP_EDITEUR"
+          done
+      - name: 'Vérifier les DLL (fonctionne sur tout ordinateur)'
+        run: |
+          VS=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath | tr '\\' '/')
+          DUMPBIN=$(ls "$VS"/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | head -1)
+          SYS=" kernel32 kernelbase user32 win32u gdi32 gdi32full advapi32 shell32 ole32 oleaut32 comdlg32 comctl32 ws2_32 wsock32 ntdll shlwapi dwmapi uxtheme version winmm imm32 setupapi crypt32 bcrypt bcryptprimitives secur32 sspicli iphlpapi dbghelp dbgcore d3d9 d3d11 d3d12 d3dcompiler_47 dxgi dxcore opengl32 glu32 propsys userenv wininet winhttp mswsock psapi rpcrt4 ucrtbase msvcrt msvcp_win normaliz dnsapi netapi32 powrprof shcore dcomp gdiplus windowscodecs mfplat mfreadwrite mf avrt ksuser mmdevapi hid cfgmgr32 wtsapi32 wldap32 msimg32 usp10 dwrite d2d1 oleacc winspool.drv urlmon credui ncrypt wevtapi pdh mpr shfolder msi cabinet wintrust esent ntdsapi activeds combase sechost odbc32 xinput1_4 dinput8 dsound mscoree uiautomationcore rstrtmgr "
+          manque=""; ajoutees=""
+          for passe in 1 2 3; do
+            for f in $(find dist -iname "*.exe" -o -iname "*.dll"); do
+              for d in $("$DUMPBIN" -nologo -dependents "$f" | tr -d "\r" | grep -iE "^ +[^ ]+\.(dll|drv)$" | tr -d " " | tr "A-Z" "a-z"); do
+                b="${d%.dll}"; case "$b" in api-ms-win*|ext-ms-win*) continue;; esac
+                case "$SYS" in *" $b "*) continue;; esac
+                [ -z "$(find dist -iname "$d" | head -1)" ] || continue
+                if echo "$d" | grep -qiE '^(msvcp[0-9]+(_[a-z0-9]+)?|vcruntime[0-9]+(_[0-9])?|concrt[0-9]+|vccorlib[0-9]+|vcomp[0-9]+|mfc[0-9]+u?|vcamp[0-9]+)\.dll$' && [ -f "/c/Windows/System32/$d" ]; then cp "/c/Windows/System32/$d" "$(dirname "$f")/"; ajoutees="$ajoutees $d"; echo "Ajoutée : $d (runtime Visual C++)";
+                else case "$manque" in *" $d"*) ;; *) manque="$manque $d";; esac; fi
+              done
+            done
+          done
+          echo "DLL_AJOUTEES=${ajoutees:- aucune}" >> "$GITHUB_ENV"
+          if [ -n "$manque" ]; then echo "::error::DLL introuvable sur un ordinateur ordinaire :$manque. Ajoutez-la au projet (à côté du programme) ou liez-la statiquement."; exit 1; fi
+          echo "Dépendances vérifiées : le programme ne demande rien que Windows n'ait déjà."
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBwb3VyIFdpbmRvd3MgKDEwIGV0IDExLCA2NCBiaXRzKQotIEZpY2hpZXIgLmV4ZSBzZXVsIDogZG91YmxlLWNsaXF1ZXogZGVzc3VzLCByaWVuIMOgIGluc3RhbGxlci4KLSBBcmNoaXZlIC56aXAgOiBjbGljIGRyb2l0IOKAuiDCqyBFeHRyYWlyZSB0b3V0IMK7LCBwdWlzIGxhbmNleiBsZSAuZXhlIGR1IGRvc3NpZXIgKGdhcmRleiB0b3VzIGxlcyBmaWNoaWVycyBlbnNlbWJsZSkuCi0gV2luZG93cyBwZXV0IGFmZmljaGVyIMKrIFdpbmRvd3MgYSBwcm90w6lnw6kgdm90cmUgb3JkaW5hdGV1ciDCuyA6IGxlIHByb2dyYW1tZSBuJ2VzdCBwYXMgc2lnbsOpIHBhciB1biBjZXJ0aWZpY2F0IHBheWFudC4gQ2xpcXVleiDCqyBJbmZvcm1hdGlvbnMgY29tcGzDqW1lbnRhaXJlcyDCuywgcHVpcyDCqyBFeMOpY3V0ZXIgcXVhbmQgbcOqbWUgwrsuCi0gVG91dCBjZSBkb250IGxlIHByb2dyYW1tZSBhIGJlc29pbiBlc3QgbGl2csOpIGF2ZWMgbHVpIDogYXVjdW5lIGJpYmxpb3Row6hxdWUgw6AgaW5zdGFsbGVyLgoKRmFicmlxdcOpIGRlcHVpcyBsJ2F0ZWxpZXIgZHUgQ05EQ0kuCg==' | base64 -d > LISEZMOI.txt
+          n=$(ls dist | wc -l)
+          if [ "$n" = 1 ] && ls dist/*.exe >/dev/null 2>&1; then cp dist/*.exe "sortie/$NOM-windows.exe"; else cp LISEZMOI.txt dist/; (cd dist && 7z a "../sortie/$NOM-windows.zip" . >/dev/null); fi
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## Windows (.exe) : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            echo "DLL du runtime ajoutées :$DLL_AJOUTEES. Dépendances vérifiées : rien à installer à côté."
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-windows.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-win'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  setup:
+    name: 'Installateur Windows (setup.exe)'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',setup,') }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Fabriquer : Installateur Windows (setup.exe)'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=windows .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          [ ! -f "$R/icone/app.ico" ] || cp "$R/icone/app.ico" windows/runner/resources/app_icon.ico
+          flutter build windows --release
+          cp -r build/windows/x64/runner/Release/. "$R/dist/"
+          cd "$R"
+          [ -f rcedit.exe ] || curl -sSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
+          for x in dist/*.exe; do
+            ./rcedit.exe "$x" --set-file-version "$VN" --set-product-version "$VN" --set-version-string ProductName "$APP_NOM" --set-version-string FileDescription "${APP_DESCRIPTION:-$APP_NOM}" --set-version-string CompanyName "$APP_EDITEUR" --set-version-string LegalCopyright "$APP_EDITEUR"
+          done
+      - name: 'Vérifier les DLL (fonctionne sur tout ordinateur)'
+        run: |
+          VS=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath | tr '\\' '/')
+          DUMPBIN=$(ls "$VS"/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | head -1)
+          SYS=" kernel32 kernelbase user32 win32u gdi32 gdi32full advapi32 shell32 ole32 oleaut32 comdlg32 comctl32 ws2_32 wsock32 ntdll shlwapi dwmapi uxtheme version winmm imm32 setupapi crypt32 bcrypt bcryptprimitives secur32 sspicli iphlpapi dbghelp dbgcore d3d9 d3d11 d3d12 d3dcompiler_47 dxgi dxcore opengl32 glu32 propsys userenv wininet winhttp mswsock psapi rpcrt4 ucrtbase msvcrt msvcp_win normaliz dnsapi netapi32 powrprof shcore dcomp gdiplus windowscodecs mfplat mfreadwrite mf avrt ksuser mmdevapi hid cfgmgr32 wtsapi32 wldap32 msimg32 usp10 dwrite d2d1 oleacc winspool.drv urlmon credui ncrypt wevtapi pdh mpr shfolder msi cabinet wintrust esent ntdsapi activeds combase sechost odbc32 xinput1_4 dinput8 dsound mscoree uiautomationcore rstrtmgr "
+          manque=""; ajoutees=""
+          for passe in 1 2 3; do
+            for f in $(find dist -iname "*.exe" -o -iname "*.dll"); do
+              for d in $("$DUMPBIN" -nologo -dependents "$f" | tr -d "\r" | grep -iE "^ +[^ ]+\.(dll|drv)$" | tr -d " " | tr "A-Z" "a-z"); do
+                b="${d%.dll}"; case "$b" in api-ms-win*|ext-ms-win*) continue;; esac
+                case "$SYS" in *" $b "*) continue;; esac
+                [ -z "$(find dist -iname "$d" | head -1)" ] || continue
+                if echo "$d" | grep -qiE '^(msvcp[0-9]+(_[a-z0-9]+)?|vcruntime[0-9]+(_[0-9])?|concrt[0-9]+|vccorlib[0-9]+|vcomp[0-9]+|mfc[0-9]+u?|vcamp[0-9]+)\.dll$' && [ -f "/c/Windows/System32/$d" ]; then cp "/c/Windows/System32/$d" "$(dirname "$f")/"; ajoutees="$ajoutees $d"; echo "Ajoutée : $d (runtime Visual C++)";
+                else case "$manque" in *" $d"*) ;; *) manque="$manque $d";; esac; fi
+              done
+            done
+          done
+          echo "DLL_AJOUTEES=${ajoutees:- aucune}" >> "$GITHUB_ENV"
+          if [ -n "$manque" ]; then echo "::error::DLL introuvable sur un ordinateur ordinaire :$manque. Ajoutez-la au projet (à côté du programme) ou liez-la statiquement."; exit 1; fi
+          echo "Dépendances vérifiées : le programme ne demande rien que Windows n'ait déjà."
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpJbnN0YWxsZXIgQm91dGlxdWUgQ05EQ0kgc3VyIFdpbmRvd3MgKDEwIGV0IDExLCA2NCBiaXRzKQotIERvdWJsZS1jbGlxdWV6IHN1ciBsZSBmaWNoaWVyIMKrIOKApi1pbnN0YWxsYXRldXItd2luZG93cy5leGUgwrsgZXQgc3VpdmV6IGxlcyDDqXRhcGVzLgotIFBhcyBiZXNvaW4gZCfDqnRyZSBhZG1pbmlzdHJhdGV1ci4gVW4gcmFjY291cmNpIGVzdCBham91dMOpIGF1IG1lbnUgRMOpbWFycmVyIChldCBzdXIgbGUgYnVyZWF1IHNpIHZvdXMgY29jaGV6IGxhIGNhc2UpLgotIFdpbmRvd3MgcGV1dCBhZmZpY2hlciDCqyBXaW5kb3dzIGEgcHJvdMOpZ8OpIHZvdHJlIG9yZGluYXRldXIgwrsgOiBsZSBwcm9ncmFtbWUgbidlc3QgcGFzIHNpZ27DqSBwYXIgdW4gY2VydGlmaWNhdCBwYXlhbnQuIENsaXF1ZXogwqsgSW5mb3JtYXRpb25zIGNvbXBsw6ltZW50YWlyZXMgwrssIHB1aXMgwqsgRXjDqWN1dGVyIHF1YW5kIG3Dqm1lIMK7LgotIETDqXNpbnN0YWxsZXIgOiBQYXJhbcOodHJlcyDigLogQXBwbGljYXRpb25zIOKAuiBCb3V0aXF1ZSBDTkRDSSDigLogRMOpc2luc3RhbGxlci4KCkZhYnJpcXXDqSBkZXB1aXMgbCdhdGVsaWVyIGR1IENORENJLgo=' | base64 -d > LISEZMOI.txt
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$ISCC" ] || choco install innosetup -y --no-progress
+          cp LISEZMOI.txt dist/
+          EXE=$(cd dist && ls *.exe | grep -vi unins | head -1)
+          ICONE=""; [ ! -f icone/app.ico ] || ICONE="SetupIconFile=icone\app.ico"
+          node -e "const fs=require('fs');fs.writeFileSync('setup.iss','\ufeff'+Buffer.from(process.argv[1],'base64').toString('utf8').replaceAll('@V@',process.env.VN).replaceAll('@NOM@',process.env.NOM).replaceAll('@EXE@',process.argv[2]).replace('@ICONE@',process.argv[3]))" "W1NldHVwXQ0KQXBwTmFtZT1Cb3V0aXF1ZSBDTkRDSQ0KQXBwVmVyc2lvbj1AVkANCkFwcFB1Ymxpc2hlcj1iZW4xQGdtYWlsLmNvbQ0KRGVmYXVsdERpck5hbWU9e2F1dG9wZn1cQm91dGlxdWUgQ05EQ0kNCkRlZmF1bHRHcm91cE5hbWU9Qm91dGlxdWUgQ05EQ0kNCkRpc2FibGVQcm9ncmFtR3JvdXBQYWdlPXllcw0KT3V0cHV0RGlyPXNvcnRpZQ0KT3V0cHV0QmFzZUZpbGVuYW1lPUBOT01ALWluc3RhbGxhdGV1ci13aW5kb3dzDQpQcml2aWxlZ2VzUmVxdWlyZWQ9bG93ZXN0DQpQcml2aWxlZ2VzUmVxdWlyZWRPdmVycmlkZXNBbGxvd2VkPWRpYWxvZw0KVW5pbnN0YWxsRGlzcGxheUljb249e2FwcH1cQEVYRUANCkBJQ09ORUANCkNvbXByZXNzaW9uPWx6bWEyDQpTb2xpZENvbXByZXNzaW9uPXllcw0KV2l6YXJkU3R5bGU9bW9kZXJuDQpBcmNoaXRlY3R1cmVzQWxsb3dlZD14NjRjb21wYXRpYmxlDQpBcmNoaXRlY3R1cmVzSW5zdGFsbEluNjRCaXRNb2RlPXg2NGNvbXBhdGlibGUNCg0KW0xhbmd1YWdlc10NCk5hbWU6ICJmciI7IE1lc3NhZ2VzRmlsZTogImNvbXBpbGVyOkxhbmd1YWdlc1xGcmVuY2guaXNsIg0KTmFtZTogImVuIjsgTWVzc2FnZXNGaWxlOiAiY29tcGlsZXI6RGVmYXVsdC5pc2wiDQoNCltUYXNrc10NCk5hbWU6IGJ1cmVhdTsgRGVzY3JpcHRpb246ICJ7Y206Q3JlYXRlRGVza3RvcEljb259Ig0KDQpbRmlsZXNdDQpTb3VyY2U6ICJkaXN0XCoiOyBEZXN0RGlyOiAie2FwcH0iOyBGbGFnczogcmVjdXJzZXN1YmRpcnMgaWdub3JldmVyc2lvbg0KDQpbSWNvbnNdDQpOYW1lOiAie2dyb3VwfVxCb3V0aXF1ZSBDTkRDSSI7IEZpbGVuYW1lOiAie2FwcH1cQEVYRUAiDQpOYW1lOiAie2F1dG9kZXNrdG9wfVxCb3V0aXF1ZSBDTkRDSSI7IEZpbGVuYW1lOiAie2FwcH1cQEVYRUAiOyBUYXNrczogYnVyZWF1DQpOYW1lOiAie2dyb3VwfVxEw6lzaW5zdGFsbGVyIEJvdXRpcXVlIENORENJIjsgRmlsZW5hbWU6ICJ7dW5pbnN0YWxsZXhlfSINCg0KW1J1bl0NCkZpbGVuYW1lOiAie2FwcH1cQEVYRUAiOyBEZXNjcmlwdGlvbjogIntjbTpMYXVuY2hQcm9ncmFtLEJvdXRpcXVlIENORENJfSI7IEZsYWdzOiBub3dhaXQgcG9zdGluc3RhbGwgc2tpcGlmc2lsZW50" "$EXE" "$ICONE"
+          "$ISCC" setup.iss
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## Installateur Windows (setup.exe) : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            echo "DLL du runtime ajoutées :$DLL_AJOUTEES. Dépendances vérifiées : rien à installer à côté."
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-installateur-windows.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-setup'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  linux:
+    name: 'Linux'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',linux,') }}
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Fabriquer : Linux'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=linux .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          sudo apt-get update -q && sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+          flutter build linux --release
+          cp -r build/linux/x64/release/bundle/. "$R/dist/"
+          cd "$R"
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBwb3VyIExpbnV4ICg2NCBiaXRzKQotIERhbnMgdW4gdGVybWluYWwgOiB0YXIgLXh6ZiA8ZmljaGllcj4udGFyLmd6Ci0gUHVpcyBsYW5jZXogbGUgcHJvZ3JhbW1lIDogLi88bm9tPiAocG91ciB1bmUgYXBwbGljYXRpb24gSmF2YSA6IC4vYmluLzxub20+KS4KLSBUb3V0IGNlIGRvbnQgbGUgcHJvZ3JhbW1lIGEgYmVzb2luIGVzdCBsaXZyw6kgYXZlYyBsdWkuCgpGYWJyaXF1w6kgZGVwdWlzIGwnYXRlbGllciBkdSBDTkRDSS4K' | base64 -d > LISEZMOI.txt
+          cp LISEZMOI.txt dist/
+          tar -czf "sortie/$NOM-linux.tar.gz" -C dist .
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## Linux : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            true
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-linux.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-linux'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  mac:
+    name: 'macOS'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',mac,') }}
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Fabriquer : macOS'
+        run: |
+          mkdir -p dist sortie
+          flutter create --platforms=macos .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          flutter build macos --release
+          cp -R build/macos/Build/Products/Release/*.app "$R/dist/"
+          cd "$R"
+      - name: 'Ranger'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBwb3VyIG1hY09TCi0gRG91YmxlLWNsaXF1ZXogc3VyIGxlIC56aXAgcG91ciBsZSBkw6ljb21wcmVzc2VyLgotIFByZW1pZXIgbGFuY2VtZW50IDogY2xpYyBkcm9pdCBzdXIgbGUgcHJvZ3JhbW1lIOKAuiDCqyBPdXZyaXIgwrssIHB1aXMgwqsgT3V2cmlyIMK7IChpbCBuJ2VzdCBwYXMgc2lnbsOpIHBhciBBcHBsZSkuIE91IDogUsOpZ2xhZ2VzIFN5c3TDqG1lIOKAuiBDb25maWRlbnRpYWxpdMOpIGV0IHPDqWN1cml0w6kg4oC6IMKrIE91dnJpciBxdWFuZCBtw6ptZSDCuy4KLSBQcm9ncmFtbWUgZW4gbGlnbmUgZGUgY29tbWFuZGUgOiBkYW5zIHVuIHRlcm1pbmFsLCBjaG1vZCAreCA8bm9tPiBwdWlzIC4vPG5vbT4uCgpGYWJyaXF1w6kgZGVwdWlzIGwnYXRlbGllciBkdSBDTkRDSS4K' | base64 -d > LISEZMOI.txt
+          cp LISEZMOI.txt dist/
+          (cd dist && zip -qry "../sortie/$NOM-macos.zip" .)
+      - name: 'Rapport'
+        run: |
+          {
+            echo "## macOS : $APP_NOM $VN"
+            echo ""
+            echo "| Fichier | Taille | SHA-256 |"
+            echo "|---|---|---|"
+            for f in sortie/*; do [ -f "$f" ] || continue; case "$f" in *LISEZMOI*) continue;; esac
+              t=$(wc -c < "$f" | tr -d " "); s=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d" " -f1)
+              echo "| $(basename "$f") | $((t / 1024)) Ko | \`$s\` |"
+            done
+            echo ""
+            true
+            echo ""
+            echo "### Installation"
+            sed "s/^/> /" LISEZMOI.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp LISEZMOI.txt "sortie/LISEZMOI-macos.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 'fab-mac'
+          path: 'sortie/'
+          retention-days: 7
+          if-no-files-found: 'error'
+
+  site:
+    name: 'Site en ligne (GitHub Pages)'
+    if: ${{ contains(format(',{0},', inputs.cibles), ',site,') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      - name: 'Icône et version'
+        run: |
+          mkdir -p icone
+          if [ -n "$APP_ICONE" ] && [ -f "$APP_ICONE" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" -m pip install --quiet pillow
+            echo 'aW1wb3J0IG9zCmZyb20gUElMIGltcG9ydCBJbWFnZQppbSA9IEltYWdlLm9wZW4ob3MuZW52aXJvblsiQVBQX0lDT05FIl0pLmNvbnZlcnQoIlJHQkEiKQpjID0gbWF4KGltLnNpemUpOyBmb25kID0gSW1hZ2UubmV3KCJSR0JBIiwgKGMsIGMpLCAoMCwgMCwgMCwgMCkpOyBmb25kLnBhc3RlKGltLCAoKGMgLSBpbS53aWR0aCkgLy8gMiwgKGMgLSBpbS5oZWlnaHQpIC8vIDIpKTsgaW0gPSBmb25kCmltLnJlc2l6ZSgoNTEyLCA1MTIpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAucG5nIikKaW0uc2F2ZSgiaWNvbmUvYXBwLmljbyIsIHNpemVzPVsoMTYsIDE2KSwgKDI0LCAyNCksICgzMiwgMzIpLCAoNDgsIDQ4KSwgKDY0LCA2NCksICgxMjgsIDEyOCksICgyNTYsIDI1NildKQp0cnk6CiAgICBpbS5yZXNpemUoKDEwMjQsIDEwMjQpLCBJbWFnZS5MQU5DWk9TKS5zYXZlKCJpY29uZS9hcHAuaWNucyIpCmV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgIHByaW50KCJpY25zIDoiLCBlKQpmb3IgZCwgdCBpbiB7Im1kcGkiOiA0OCwgImhkcGkiOiA3MiwgInhoZHBpIjogOTYsICJ4eGhkcGkiOiAxNDQsICJ4eHhoZHBpIjogMTkyfS5pdGVtcygpOgogICAgb3MubWFrZWRpcnMoZiJpY29uZS9hbmRyb2lkL21pcG1hcC17ZH0iLCBleGlzdF9vaz1UcnVlKQogICAgZm9yIG4gaW4gKCJpY19sYXVuY2hlci5wbmciLCAiaWNfbGF1bmNoZXJfcm91bmQucG5nIik6CiAgICAgICAgaW0ucmVzaXplKCh0LCB0KSwgSW1hZ2UuTEFOQ1pPUykuc2F2ZShmImljb25lL2FuZHJvaWQvbWlwbWFwLXtkfS97bn0iKQo=' | base64 -d > icone.py
+            "$PY" icone.py && rm -f icone.py
+            echo "Icône préparée depuis $APP_ICONE"
+          else echo "Pas d'icône choisie : icône par défaut."; fi
+          VN=$(echo "${VERSION#v}" | grep -oE '^[0-9]+(\.[0-9]+){0,3}' || true); [ -n "$VN" ] || VN=1.0.0
+          echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: 'Fabriquer le site'
+        run: |
+          mkdir -p dist site
+          flutter create --platforms=web .
+          D=.
+          R="$GITHUB_WORKSPACE"
+          cd "$D"
+          flutter pub get
+          [ ! -f "$R/icone/app.png" ] || { cp "$R/icone/app.png" web/favicon.png; cp "$R/icone/app.png" web/icons/Icon-192.png; cp "$R/icone/app.png" web/icons/Icon-512.png; }
+          flutter build web --release --base-href "/$NOM/"
+          T=$(printf '%s' "$APP_NOM" | sed 's/[&|\\]/\\&/g'); sed -i "s|<title>[^<]*</title>|<title>$T</title>|" build/web/index.html
+          cp -r build/web/. "$R/site/"
+          cd "$R"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: 'site'
+      - name: 'Mettre en ligne'
+        uses: actions/deploy-pages@v4
+        id: pages
+      - name: 'Rapport'
+        run: |
+          echo 'Qm91dGlxdWUgQ05EQ0kgLSBCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgpCb3V0aXF1ZSBDTkRDSSBlbiBsaWduZQotIEFkcmVzc2UgOiBodHRwczovL2dyb3VwZWVsYWtvbHVzaGkuZ2l0aHViLmlvL2ZsdXR0ZXJJbnNjcmlwdC8KLSBMYSBtaXNlIGVuIGxpZ25lIHByZW5kIHVuZSDDoCBkZXV4IG1pbnV0ZXMgYXByw6hzIGxhIGZhYnJpY2F0aW9uLiBMJ2FkcmVzc2Ugc2UgcGFydGFnZSB0ZWxsZSBxdWVsbGUuCi0gU3VyIHVuIGTDqXDDtHQgcHJpdsOpLCBHaXRIdWIgUGFnZXMgZGVtYW5kZSB1biBhYm9ubmVtZW50IEdpdEh1YiBwYXlhbnQuCgpGYWJyaXF1w6kgZGVwdWlzIGwnYXRlbGllciBkdSBDTkRDSS4K' | base64 -d > LISEZMOI.txt
+          { echo "## Site en ligne : $APP_NOM"; echo ""; echo "${{ steps.pages.outputs.page_url }}"; echo ""; sed "s/^/> /" LISEZMOI.txt; } >> "$GITHUB_STEP_SUMMARY"
+
+  version:
+    name: 'Page de téléchargement (Release)'
+    needs: [apk, aab, ios, win, setup, linux, mac]
+    if: ${{ always() && inputs.version != '' && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'fab-*'
+          path: 'tout'
+          merge-multiple: true
+      - name: 'Publier la version'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'IyBCb3V0aXF1ZSBDTkRDSQpCb3V0aXF1ZSBlbiBsaWduZSBDTkRDSSA6IGNhdGFsb2d1ZSwgcGFuaWVyIGV0IGNvbW1hbmRlIHBvdXIgbGVzIHZpc2l0ZXVycywgZXNwYWNlIGFkbWluaXN0cmF0ZXVyIHByb3TDqWfDqSBwYXIgZS1tYWlsIGV0IG1vdCBkZSBwYXNzZSBwb3VyIGfDqXJlciBsZXMgcHJvZHVpdHMgZXQgbGVzIGNvbW1hbmRlcy4gQXBwbGljYXRpb24gRmx1dHRlciBhdmVjIArDiWRpdGV1ciA6IGJlbjFAZ21haWwuY29tCgojIyBCb3V0aXF1ZSBDTkRDSSBwb3VyIEFuZHJvaWQgKEFuZHJvaWQgNS4wIGV0IHBsdXMpCi0gQ29waWV6IGxlIGZpY2hpZXIgLmFwayBzdXIgbGUgdMOpbMOpcGhvbmUgKG91IHTDqWzDqWNoYXJnZXotbGUgZGVwdWlzIGxlIHTDqWzDqXBob25lKSwgcHVpcyBvdXZyZXotbGUuCi0gQW5kcm9pZCBkZW1hbmRlIGQnYXV0b3Jpc2VyIMKrIEluc3RhbGxlciBkZXMgYXBwbGljYXRpb25zIGluY29ubnVlcyDCuyBwb3VyIGwnYXBwbGljYXRpb24gcXVpIGwnb3V2cmUgKEZpY2hpZXJzLCBDaHJvbWXigKYpIDogYXV0b3Jpc2V6LCBwdWlzIMKrIEluc3RhbGxlciDCuy4KLSBTaSBQbGF5IFByb3RlY3QgYXZlcnRpdCA6IMKrIFBsdXMgZGUgZMOpdGFpbHMgwrsg4oC6IMKrIEluc3RhbGxlciBxdWFuZCBtw6ptZSDCuyAobCdhcHBsaWNhdGlvbiBuZSB2aWVudCBwYXMgZHUgUGxheSBTdG9yZSkuCi0gTWlzZSDDoCBqb3VyIDogaW5zdGFsbGV6IGxhIG5vdXZlbGxlIHZlcnNpb24gcGFyLWRlc3N1cywgbGVzIGRvbm7DqWVzIHJlc3RlbnQgKG3Dqm1lIHNpZ25hdHVyZSkuCgojIyBCb3V0aXF1ZSBDTkRDSSBwb3VyIGxlIEdvb2dsZSBQbGF5IFN0b3JlCi0gVW4gZmljaGllciAuYWFiIG5lIHMnaW5zdGFsbGUgcGFzIHN1ciB1biB0w6lsw6lwaG9uZSA6IGlsIHNlIGTDqXBvc2UgZGFucyBsYSBHb29nbGUgUGxheSBDb25zb2xlIChjb21wdGUgZMOpdmVsb3BwZXVyIEdvb2dsZSwgMjUgVVNEIHVuZSBzZXVsZSBmb2lzKS4KLSBOb20gZHUgcGFxdWV0IDogb3JnLmNuZGNpLmdyb3VwZWVsYWtvbHVzaGkuYXBwLiBJbCBuZSBwb3VycmEgcGx1cyBjaGFuZ2VyIHVuZSBmb2lzIGwnYXBwbGljYXRpb24gcHVibGnDqWUuCi0gSWwgZXN0IHNpZ27DqSBhdmVjIHZvdHJlIGNsw6kgKGxhIG3Dqm1lIHF1ZSBsJ0FQSykgOiBjaG9pc2lzc2V6IMKrIFNpZ25hdHVyZSBkJ2FwcGxpY2F0aW9uIHBhciBHb29nbGUgUGxheSDCuyBldCB1dGlsaXNlei1sYSBjb21tZSBjbMOpIGQnaW1wb3J0YXRpb24uIEwnYXRlbGllciBsYSBnYXJkZSBwb3VyIHZvdXMuCgojIyBCb3V0aXF1ZSBDTkRDSSBwb3VyIGlQaG9uZSBldCBpUGFkCi0gTGUgZmljaGllciAuaXBhIG4nZXN0IFBBUyBzaWduw6kgOiBBcHBsZSBleGlnZSB1bmUgc2lnbmF0dXJlIHBvdXIgaW5zdGFsbGVyIHVuZSBhcHBsaWNhdGlvbi4KLSBTYW5zIGNvbXB0ZSBwYXlhbnQgOiBpbnN0YWxsZXotbGUgYXZlYyBBbHRTdG9yZSBvdSBTaWRlbG9hZGx5IGV0IHZvdHJlIGlkZW50aWZpYW50IEFwcGxlIGdyYXR1aXQgKMOgIHJlbm91dmVsZXIgdG91cyBsZXMgNyBqb3VycykuCi0gQXZlYyB1biBjb21wdGUgQXBwbGUgRGV2ZWxvcGVyICg5OSBVU0QgcGFyIGFuKSA6IHNpZ25lei1sZSAoWGNvZGUsIFRyYW5zcG9ydGVyKSBwb3VyIFRlc3RGbGlnaHQgb3UgbCdBcHAgU3RvcmUuCi0gSWRlbnRpZmlhbnQgZGUgbCdhcHBsaWNhdGlvbiA6IG9yZy5jbmRjaS5ncm91cGVlbGFrb2x1c2hpLmFwcC4KCiMjIEJvdXRpcXVlIENORENJIHBvdXIgV2luZG93cyAoMTAgZXQgMTEsIDY0IGJpdHMpCi0gRmljaGllciAuZXhlIHNldWwgOiBkb3VibGUtY2xpcXVleiBkZXNzdXMsIHJpZW4gw6AgaW5zdGFsbGVyLgotIEFyY2hpdmUgLnppcCA6IGNsaWMgZHJvaXQg4oC6IMKrIEV4dHJhaXJlIHRvdXQgwrssIHB1aXMgbGFuY2V6IGxlIC5leGUgZHUgZG9zc2llciAoZ2FyZGV6IHRvdXMgbGVzIGZpY2hpZXJzIGVuc2VtYmxlKS4KLSBXaW5kb3dzIHBldXQgYWZmaWNoZXIgwqsgV2luZG93cyBhIHByb3TDqWfDqSB2b3RyZSBvcmRpbmF0ZXVyIMK7IDogbGUgcHJvZ3JhbW1lIG4nZXN0IHBhcyBzaWduw6kgcGFyIHVuIGNlcnRpZmljYXQgcGF5YW50LiBDbGlxdWV6IMKrIEluZm9ybWF0aW9ucyBjb21wbMOpbWVudGFpcmVzIMK7LCBwdWlzIMKrIEV4w6ljdXRlciBxdWFuZCBtw6ptZSDCuy4KLSBUb3V0IGNlIGRvbnQgbGUgcHJvZ3JhbW1lIGEgYmVzb2luIGVzdCBsaXZyw6kgYXZlYyBsdWkgOiBhdWN1bmUgYmlibGlvdGjDqHF1ZSDDoCBpbnN0YWxsZXIuCgojIyBJbnN0YWxsZXIgQm91dGlxdWUgQ05EQ0kgc3VyIFdpbmRvd3MgKDEwIGV0IDExLCA2NCBiaXRzKQotIERvdWJsZS1jbGlxdWV6IHN1ciBsZSBmaWNoaWVyIMKrIOKApi1pbnN0YWxsYXRldXItd2luZG93cy5leGUgwrsgZXQgc3VpdmV6IGxlcyDDqXRhcGVzLgotIFBhcyBiZXNvaW4gZCfDqnRyZSBhZG1pbmlzdHJhdGV1ci4gVW4gcmFjY291cmNpIGVzdCBham91dMOpIGF1IG1lbnUgRMOpbWFycmVyIChldCBzdXIgbGUgYnVyZWF1IHNpIHZvdXMgY29jaGV6IGxhIGNhc2UpLgotIFdpbmRvd3MgcGV1dCBhZmZpY2hlciDCqyBXaW5kb3dzIGEgcHJvdMOpZ8OpIHZvdHJlIG9yZGluYXRldXIgwrsgOiBsZSBwcm9ncmFtbWUgbidlc3QgcGFzIHNpZ27DqSBwYXIgdW4gY2VydGlmaWNhdCBwYXlhbnQuIENsaXF1ZXogwqsgSW5mb3JtYXRpb25zIGNvbXBsw6ltZW50YWlyZXMgwrssIHB1aXMgwqsgRXjDqWN1dGVyIHF1YW5kIG3Dqm1lIMK7LgotIETDqXNpbnN0YWxsZXIgOiBQYXJhbcOodHJlcyDigLogQXBwbGljYXRpb25zIOKAuiBCb3V0aXF1ZSBDTkRDSSDigLogRMOpc2luc3RhbGxlci4KCiMjIEJvdXRpcXVlIENORENJIHBvdXIgTGludXggKDY0IGJpdHMpCi0gRGFucyB1biB0ZXJtaW5hbCA6IHRhciAteHpmIDxmaWNoaWVyPi50YXIuZ3oKLSBQdWlzIGxhbmNleiBsZSBwcm9ncmFtbWUgOiAuLzxub20+IChwb3VyIHVuZSBhcHBsaWNhdGlvbiBKYXZhIDogLi9iaW4vPG5vbT4pLgotIFRvdXQgY2UgZG9udCBsZSBwcm9ncmFtbWUgYSBiZXNvaW4gZXN0IGxpdnLDqSBhdmVjIGx1aS4KCiMjIEJvdXRpcXVlIENORENJIHBvdXIgbWFjT1MKLSBEb3VibGUtY2xpcXVleiBzdXIgbGUgLnppcCBwb3VyIGxlIGTDqWNvbXByZXNzZXIuCi0gUHJlbWllciBsYW5jZW1lbnQgOiBjbGljIGRyb2l0IHN1ciBsZSBwcm9ncmFtbWUg4oC6IMKrIE91dnJpciDCuywgcHVpcyDCqyBPdXZyaXIgwrsgKGlsIG4nZXN0IHBhcyBzaWduw6kgcGFyIEFwcGxlKS4gT3UgOiBSw6lnbGFnZXMgU3lzdMOobWUg4oC6IENvbmZpZGVudGlhbGl0w6kgZXQgc8OpY3VyaXTDqSDigLogwqsgT3V2cmlyIHF1YW5kIG3Dqm1lIMK7LgotIFByb2dyYW1tZSBlbiBsaWduZSBkZSBjb21tYW5kZSA6IGRhbnMgdW4gdGVybWluYWwsIGNobW9kICt4IDxub20+IHB1aXMgLi88bm9tPi4KCkVtcHJlaW50ZXMgU0hBLTI1NiA6IHZvaXIgbGUgcmFwcG9ydCBkZSBsYSBmYWJyaWNhdGlvbiAob25nbGV0IEFjdGlvbnMgZHUgZMOpcMO0dCkuCgpfRmFicmlxdcOpIGRlcHVpcyBsJ2F0ZWxpZXIgZHUgQ05EQ0kuXw==' | base64 -d > NOTES.md
+          gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --title "$APP_NOM $VERSION" --notes-file NOTES.md
+          gh release upload "$VERSION" $(ls tout/* | grep -v LISEZMOI) -R "$GITHUB_REPOSITORY" --clobber
